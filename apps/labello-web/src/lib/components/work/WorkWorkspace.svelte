@@ -947,7 +947,10 @@
 			stayHere ? { suggestionId: choices?.suggestionId } : undefined
 		);
 		if (request !== choicesFor || !sameSelection(at, selection)) return;
-		if (!result?.ok) return;
+		if (!result?.ok) {
+			choicesAt = undefined;
+			return;
+		}
 		choices = result.value;
 		choicesAt = { at, boundary, empty };
 	}
@@ -982,11 +985,32 @@
 		);
 	});
 
+	// Keep the last rendered message through acquisition and ranking within this
+	// workflow. Only the current suggestion can drive an action or continuation.
+	const currentNotice = $derived(
+		suggestion && selection
+			? { at: selection, opportunity: suggestion, reason: choices?.suggestionReason }
+			: undefined
+	);
+	let lastNotice = $state.raw<typeof currentNotice>();
+	const retaining = $derived(
+		started &&
+			choicesAt &&
+			!choicesAt.empty &&
+			sameSelection(lastNotice?.at, selection) &&
+			(view.kind === 'acquiring' || (claimed && (!claimed.displayed || !answered)))
+	);
+	const notice = $derived(currentNotice ?? (retaining ? lastNotice : undefined));
+	$effect(() => {
+		if (currentNotice && claimed) lastNotice = currentNotice;
+		else if (!retaining) lastNotice = undefined;
+	});
+
 	// A choice can arrive after editing has begun. Only an empty queue can
 	// spare a row above the decision bar. Otherwise use the existing panel.
 	const prompt = $derived(
 		view.kind !== 'empty' && (wide.current ? workflowCollapsed : !workflowOpen)
-			? suggestion
+			? notice?.opportunity
 			: undefined
 	);
 
@@ -1088,12 +1112,13 @@
 </script>
 
 {#snippet workflowSuggestion(inPanel: boolean)}
-	{#if suggestion && selection}
+	{#if notice}
 		<SwitchSuggestion
 			{inPanel}
-			opportunity={suggestion}
-			kindId={taskById(schema, suggestion.taskId)?.kindId}
-			reason={choices?.suggestionReason}
+			opportunity={notice.opportunity}
+			refreshing={!suggestion}
+			kindId={taskById(schema, notice.opportunity.taskId)?.kindId}
+			reason={notice.reason}
 			onswitch={switchTo}
 			onstay={stayHere}
 		/>
@@ -1320,7 +1345,7 @@
 							{#if prompt}
 								<span role="status" class="sr-only">
 									{workspace.switchSuggestion.switchTo(prompt.name, prompt.leadingPass)}
-									{workspace.switchSuggestion.reasons[choices?.suggestionReason ?? 'available']}
+									{workspace.switchSuggestion.reasons[notice?.reason ?? 'available']}
 								</span>
 							{/if}
 						</div>

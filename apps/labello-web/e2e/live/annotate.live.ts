@@ -1,6 +1,7 @@
 import { openWorkInspector } from '../work';
 import { expectBoxLeft } from '../box';
 import { expect, test, type Page } from '@playwright/test';
+import { seedBox, seedDataset } from './data-seed';
 import { ok, openWorkflow, openWorkflowForm, seedOneObject, signIn, uniqueDataset } from './seed';
 
 // Package 32 journeys against a disposable real server: the box editor on the
@@ -90,6 +91,53 @@ test('moves a real box with the keyboard, saves it as a draft and confirms it', 
 		'aria-disabled',
 		'false'
 	);
+});
+
+test('the same workflow suggestion stays mounted while advancing to another image', async ({
+	page
+}) => {
+	await signIn(page);
+	const id = uniqueDataset('steady-suggestion');
+	// Leave more images for Overview so the server keeps recommending it.
+	const images = await seedDataset(page, id, 9);
+	for (const image of images.slice(0, 4)) await seedBox(page, id, image, 'box');
+	const path = `/datasets/${id}/configuration`;
+	const config = (await ok(page, 'GET', path)) as Record<string, unknown>;
+	await ok(page, 'PUT', path, { json: { ...config, switchDwell: 1, preloadQueueSize: 1 } });
+	await openWorkflowForm(page, id);
+	await openWorkflow(page);
+	const confirm = page.getByRole('button', { name: 'Confirm & next' });
+	await confirm.click();
+	const suggestion = page.getByRole('region', { name: 'Workflow suggestion' });
+	const message = suggestion.getByRole('status');
+	await expect(message).toContainText('Switching now could help finish images sooner.');
+	const stay = suggestion.getByRole('button', { name: 'Stay here' });
+	const change = suggestion.getByRole('button', { name: 'Switch to Ball boxes, Overview' });
+	const original = await message.evaluateHandle((node) => node);
+	const item = page.getByTestId('work-item');
+	const second = await item.getAttribute('data-image');
+
+	const gate = Promise.withResolvers<void>();
+	await page.route('**/api/work/queue-choices', async (route) => {
+		await gate.promise;
+		await route.continue();
+	});
+	try {
+		await confirm.click();
+		await expect(item).not.toHaveAttribute('data-image', second!);
+		await expect(confirm).toHaveAttribute('aria-disabled', 'false');
+		expect(await original.evaluate((node) => node.isConnected)).toBe(true);
+		await expect(message).toBeVisible();
+		await expect(stay).toBeDisabled();
+		await expect(change).toBeDisabled();
+	} finally {
+		gate.resolve();
+	}
+	await expect(stay).toBeEnabled();
+	await expect(change).toBeEnabled();
+	expect(await original.evaluate((node) => node.isConnected)).toBe(true);
+	await stay.click();
+	await expect(suggestion).toHaveCount(0);
 });
 
 test('an exhausted workflow suggests keypoints while boxes still need review', async ({ page }) => {

@@ -12,6 +12,7 @@
 	let {
 		opportunity,
 		inPanel,
+		refreshing,
 		kindId,
 		reason,
 		onswitch,
@@ -19,6 +20,7 @@
 	}: {
 		opportunity: WorkflowOpportunity;
 		inPanel: boolean;
+		refreshing: boolean;
 		kindId?: string;
 		reason?: SuggestionReason | null;
 		onswitch: () => void;
@@ -53,7 +55,7 @@
 		</strong>
 		{copy.switchSuggestion.reasons[reason ?? 'available']}
 	</p>
-	<div class="flex flex-wrap gap-2">
+	<div class="flex flex-wrap gap-2" role="group" aria-disabled={refreshing}>
 		<Button
 			variant="secondary"
 			aria-label={copy.switchSuggestion.switchTo(opportunity.name, opportunity.leadingPass)}

@@ -443,10 +443,12 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   the image is on screen. `Y`/`N` decide directly, except on poses, where `N`
   stays with the points.
 - **Workflow suggestion (A1).** At each item boundary and when a queue runs
-  out the workspace asks `/work/queue-choices`. A suggestion appears as a
-  strip above the decision bar that announces politely and never takes
-  focus. It names the workflow, type and pass and explains the recommendation.
-  Available image counts stay in the workflow panel.
+  out the workspace asks `/work/queue-choices`. During editing, the suggestion
+  appears in Workflow or flags its closed toggle. The message stays in place
+  while the next image and refreshed choices load. **Switch** and **Stay here**
+  wait for a current recommendation. If the queue is empty, the suggestion
+  appears above the decision bar. It announces politely without taking focus
+  and explains the recommended workflow, type and pass.
   **Stay here** starts a fresh count of confirmed assignments. An unanswered
   dismissal uses the original suggestion ID on retry so later confirmations
   still count. When the

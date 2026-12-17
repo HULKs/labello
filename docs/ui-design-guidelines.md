@@ -53,8 +53,10 @@ The Inspector follows what is selected on the canvas. Keep navigation on the
 left, selection details on the right and the primary decision in the work bar.
 
 - Show switch suggestions in the Workflow panel while editing. If closed, flag
-  its toggle without moving the canvas or taking focus. An empty queue shows
-  the suggestion above the decision bar.
+  its toggle without moving the canvas or taking focus. Keep the message in
+  place while the next image and refreshed choices load in the same workflow.
+  Only the current suggestion can be acted on. An empty queue shows the
+  suggestion above the decision bar.
 - Start the Inspector closed in Annotate and Review. Keep the user’s choice
   when advancing to the next item. Show the selected object, its source,
   relevant fields and the object list. Include conversion guides, review
