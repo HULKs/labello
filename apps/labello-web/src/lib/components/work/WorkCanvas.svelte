@@ -284,18 +284,26 @@
 			!projection?.conversion ||
 			projection.guide
 		) {
+			tool.pendingDiscoveryIds = [];
 			tool.pendingObject = undefined;
 			return;
 		}
 		const changes = local.kind === 'overview' ? local.changes : [];
+		tool.pendingDiscoveryIds = changes.map((change) => change.annotationId);
 		const first = changes[0];
 		tool.pendingObject = first?.annotationId;
-		if (first && first.kind !== 'remove' && !tool.selectedId) tool.select(first.annotationId);
+		// Restore a pending discovery on load, but let Add missing object clear
+		// its selection while the same one-point draft remains on screen.
+		if (first && first.kind !== 'remove') {
+			untrack(() => {
+				if (!tool.selectedId) tool.select(first.annotationId);
+			});
+		}
 		tool.canCreate =
 			editable &&
 			projection.capabilities.includes('createDiscovery') &&
 			(!first ||
-				(changes.length === 1 &&
+				(changes.slice(1).every((change) => change.kind === 'add') &&
 					first.kind !== 'remove' &&
 					first.geometry.kind === 'pose' &&
 					first.geometry.slots.length === 1 &&
