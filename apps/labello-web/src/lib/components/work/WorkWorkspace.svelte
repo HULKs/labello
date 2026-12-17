@@ -795,6 +795,14 @@
 	const editingPose = $derived(inspected instanceof PoseEditor ? inspected : undefined);
 	offerEditingActions(() => inspected);
 	offerPoseActions(() => editingPose);
+	const showAddPose = $derived(
+		kind === 'annotation' && pass === 'overview' && correctable && !!editingPose?.newTemplate
+	);
+	offerAction('addMissingObject', {
+		run: () => editingPose?.startPose(),
+		enabled: () => showAddPose && !unfinished && !!editingPose?.canStartPose,
+		disabledReason: () => unfinished
+	});
 	offerAction('deletePose', {
 		run: () => editingPose?.deletePose(),
 		enabled: () => !!editingPose?.canDeletePose
@@ -1047,6 +1055,15 @@
 	 * line would wrap the decision bar and shrink the canvas for a frame.
 	 */
 	const nextOpening = $derived(!!surface && unavailable === workspace.unavailable.opening);
+	const decisionHint = $derived(
+		primary === 'saveDiscovery' &&
+			canConclude &&
+			pendingDiscovery?.kind === 'add' &&
+			pendingDiscovery.geometry.kind === 'pose' &&
+			pendingDiscovery.geometry.slots.length > 1
+			? poseCopy.saveBeforeNext
+			: undefined
+	);
 	const moved = $derived(!!draft && isPrediction && !sameContent(draft.local, draft.original));
 	const canCreate = $derived(
 		correctable &&
@@ -1093,6 +1110,11 @@
 			{canCreate}
 		>
 			{#snippet notices()}
+				{#if showAddPose}
+					<div class="px-4">
+						<ActionButton id="addMissingObject" />
+					</div>
+				{/if}
 				{#if comparing}
 					<p class="px-4 text-sm text-lb-muted">{workspace.review.comparingReadOnly}</p>
 				{/if}
@@ -1622,7 +1644,7 @@
 					{draft}
 					{target}
 					{confirmation}
-					{unavailable}
+					unavailable={unavailable ?? decisionHint}
 					quiet={nextOpening}
 					unavailableId="decision-unavailable"
 				/>
@@ -1642,7 +1664,7 @@
 				class="ml-auto min-w-0 px-3 sm:min-w-40 sm:px-5"
 				showShortcut={!compact.current}
 				busy={sending}
-				describedBy={unavailable
+				describedBy={unavailable || decisionHint
 					? 'decision-unavailable'
 					: primary === 'submitCorrection'
 						? 'decision-correction'
