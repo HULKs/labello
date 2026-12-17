@@ -48,6 +48,7 @@
 	import { comparisonTool } from '#lib/canvas/compare/tool.js';
 	import { bundledEditors, editingFor } from '#lib/canvas/editors/registry.js';
 	import type { Rect } from '#lib/canvas/geometry.js';
+	import { slotToWire } from '#lib/canvas/tools/pose/codec.js';
 	import { ImageSource, type ImageFetch } from '#lib/canvas/image-source.svelte.js';
 	import { offerPoseActions } from '#lib/canvas/tools/pose/actions.svelte.js';
 	import { PoseEditor } from '#lib/canvas/tools/pose/editor.svelte.js';
@@ -558,6 +559,25 @@
 				? 'editDiscovery'
 				: 'saveDiscovery'
 	);
+	const queuing = $derived(discoveryOverview && work.canQueuePlacement(seen));
+	$effect(() => {
+		const tool = editor;
+		const revision = shown?.editor?.template?.revision;
+		if (!(tool instanceof PoseEditor) || !queuing || !revision) return;
+		tool.onBlank = (annotationId, point, image) => {
+			const slot = slotToWire({ state: 'positioned', point }, image);
+			if (slot && newClass)
+				work.queuePlacement(seen, {
+					kind: 'add',
+					annotationId,
+					classId: newClass,
+					geometry: { kind: 'pose', templateRevision: revision, slots: [slot] }
+				});
+		};
+		return () => {
+			tool.onBlank = undefined;
+		};
+	});
 	let rapidPlacement: ReturnType<typeof rapidDiscovery>;
 	function editCanvas(content: WorkContent) {
 		if (!correctable) return;
@@ -1628,6 +1648,11 @@
 					quiet={nextOpening}
 					unavailableId="decision-unavailable"
 				/>
+				{#if queuing && local?.kind === 'overview'}
+					<span class="text-sm text-lb-muted" role="status">
+						{copy.discovery.saving(local.changes.length)}
+					</span>
+				{/if}
 				<SaveStatus {draft} />
 			</div>
 			<!-- Announce only for the workflow this route shows and the coordinator holds. -->

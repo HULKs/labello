@@ -31,7 +31,9 @@ Overview shows the image's resolved boxes, remaining guides and added poses.
   to the leased image.
 - To add a pose without a source box, place its points and choose **Save discovery**.
   With a one-point template, the next click on blank image space saves the current
-  discovery and starts another.
+  discovery and starts another. You can keep placing points while earlier
+  discoveries save. Labello queues them on this device and saves them in order,
+  leaving the last one editable. Choose **Save discovery** for that last point.
 - Choose **Submit image** after every box is resolved. Saving discoveries does not submit.
 
 For a multi-point template, finish and save each discovery before starting the next.

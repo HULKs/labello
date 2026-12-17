@@ -8,6 +8,7 @@ import type {
 	WorkspaceItem
 } from '#lib/api/contract.js';
 import { decodeWorkspaceItem } from '#lib/api/decode.js';
+import { rapidDiscovery } from './discoveries.js';
 import { recordedWork } from '#lib/dev/fixtures.js';
 import { MemoryDrafts } from '#lib/test/memory-drafts.js';
 import { baselineOf, baseFingerprint, itemContent, type WorkContent } from './content.js';
@@ -485,6 +486,126 @@ describe('displayed conversion discoveries', () => {
 		next = add('next', 0.7);
 	const both = { kind: 'overview' as const, changes: [current, next] };
 
+	it.each([true, false])(
+		'keeps the saved pose visible during slow device cleanup (already queued %s)',
+		async (queued) => {
+			const { work, store, seen, answers, server, confirmation } = await open(
+				'annotation',
+				overview()
+			);
+			work.edit(seen(), { kind: 'overview', changes: queued ? [current, next] : [current] });
+			answers.push(({ operationId }) => {
+				// A redisplay is a new projection, never a mutation of the old one.
+				server.editor = structuredClone(server.editor);
+				server.editor.annotations.push({
+					annotationId: 'saved',
+					classId: 'pixel',
+					geometry: current.geometry,
+					version: 1
+				});
+				server.editor.conversion!.discoveries.push({
+					annotationId: 'saved',
+					version: 1,
+					companion: 'derived'
+				});
+				store.hold();
+				return {
+					ok: true,
+					value: {
+						outcome: 'committed',
+						discoveryId: 'saved',
+						receipt: { operationId, eventId: 'saved' }
+					}
+				};
+			});
+			work.decide(seen(), {
+				kind: 'saveDiscovery',
+				localId: 'prior',
+				next: queued ? 'next' : undefined
+			});
+			await vi.waitFor(() =>
+				expect(work.draft?.local).toEqual({ kind: 'overview', changes: queued ? [next] : [] })
+			);
+			try {
+				expect(confirmation()).toBe('sending');
+				expect(work.view).toMatchObject({
+					kind: 'claimed',
+					item: { editor: { annotations: [{ annotationId: 'saved' }] } }
+				});
+				if (!queued) work.queuePlacement(seen(), next);
+			} finally {
+				store.release();
+			}
+			await vi.waitFor(() => expect(confirmation()).toBe('idle'));
+			await work.settle();
+			expect(work.draft?.local).toEqual({ kind: 'overview', changes: [next] });
+			expect(store.get([...store.records.keys()][0]!)?.discoveryAttempt).toEqual({ next: 'next' });
+			expect(work.status).toContain('Your next placement');
+		}
+	);
+
+	it('resumes on the next fresh hit if a press spanned the preceding save', async () => {
+		const { work } = await open('annotation', overview());
+		if (work.view.kind !== 'claimed') throw new Error('Expected the Overview lease');
+		const item = work.view.item;
+		const resumed = { kind: 'overview' as const, changes: [...both.changes, add('third', 0.9)] };
+		expect(rapidDiscovery(item, both, resumed)).toEqual({ saving: 'prior', next: 'next' });
+		expect(rapidDiscovery(item, both, both)).toBeUndefined();
+	});
+
+	it('drains a burst in order across a lost receipt and leaves the last placement editable', async () => {
+		const { work, server, sent, seen, answers, confirmation, store } = await open(
+			'annotation',
+			overview()
+		);
+		const points = [
+			current,
+			next,
+			...Array.from({ length: 6 }, (_, index) => add('extra-' + index, index / 10))
+		];
+		work.edit(seen(), both);
+		answers.push(() => lost);
+		work.decide(seen(), { kind: 'saveDiscovery', localId: 'prior', next: 'next' });
+		const old = seen();
+		work.queuePlacement({ ...old, assignmentId: 'another' }, add('foreign', 0.9));
+		work.queuePlacement({ ...old, baseline: 'obsolete' }, add('stale', 0.9));
+		work.queuePlacement(old, next);
+		for (const point of points.slice(2)) work.queuePlacement(old, point);
+		await vi.waitFor(() => expect(confirmation()).toBe('unreachable'));
+		expect(store.get([...store.records.keys()][0]!)?.payload).toMatchObject({ changes: points });
+		work.queuePlacement(old, add('lost', 0.9));
+		work.confirm(old);
+		expect(sent).toHaveLength(1);
+		for (const [index, point] of points.slice(0, -1).entries()) {
+			answers.push(({ operationId }) => {
+				const id = 'discovery-' + index;
+				server.editor.annotations.push({
+					annotationId: id,
+					classId: 'pixel',
+					version: 1,
+					geometry: point.geometry
+				});
+				server.editor.conversion!.discoveries.push({
+					annotationId: id,
+					version: 1,
+					companion: 'derived'
+				});
+				return {
+					ok: true,
+					value: { outcome: 'committed', discoveryId: id, receipt: { operationId, eventId: id } }
+				};
+			});
+		}
+		work.retryDecision(old);
+		await vi.waitFor(() => expect(confirmation()).toBe('idle'));
+		expect(sent[1]).toEqual(sent[0]);
+		expect(sent.slice(1).map((body) => body.intent)).toEqual(
+			points.slice(0, -1).map((point) => ({ kind: 'createDiscovery', geometry: point.geometry }))
+		);
+		expect(work.draft?.local).toEqual({ kind: 'overview', changes: [points.at(-1)] });
+		expect(store.get([...store.records.keys()][0]!)?.discoveryAttempt).toEqual({ next: 'extra-5' });
+	});
+
 	it('retries the same receipt and leaves the second click editable without submitting the image', async () => {
 		const { work, server, sent, seen, answers, confirmation, store } = await open(
 			'annotation',
@@ -757,6 +878,7 @@ describe('displayed conversion discoveries', () => {
 			a.work.edit(a.seen(), both);
 			a.answers.push(() => lost);
 			a.work.decide(a.seen(), { kind: 'saveDiscovery', localId: 'prior', next: 'next' });
+			a.work.queuePlacement(a.seen(), add('third', 0.9));
 			await vi.waitFor(() => expect(a.confirmation()).toBe('unreachable'));
 			a.work.follow(undefined, undefined);
 			const after = overview();
@@ -780,6 +902,8 @@ describe('displayed conversion discoveries', () => {
 			const earlier = b.work.stranded[0]!;
 			expect(earlier.discoveryAttempt).toMatchObject({ saving: 'prior', next: 'next' });
 			expect(b.work.strandedText()).toContain('Intended next placement · Point 1 at 70.0%, 50.0%');
+			expect(b.work.strandedText()).toContain('Intended next placement · Point 1 at 90.0%, 50.0%');
+			expect(b.work.recoverablePlacement(b.seen(), earlier, 'third')).toEqual(add('third', 0.9));
 			b.work.restoreDiscovery({ ...b.seen(), baseline: 'retired' }, earlier.id, 'next');
 			expect(b.work.draft?.local).toEqual({ kind: 'overview', changes: [] });
 			b.work.restoreDiscovery(b.seen(), earlier.id, 'next');

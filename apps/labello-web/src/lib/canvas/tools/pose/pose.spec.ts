@@ -669,6 +669,30 @@ describe('pose editor slot entry', () => {
 		expect(editor.selectedId).toBe('new-2');
 	});
 
+	it('forwards only blank releases during a save, including a press spanning a receipt', () => {
+		const { editor, changes } = editorFor({ objects: structuredClone(poseVectors.poses) });
+		const f = frame();
+		const blank = { point: { x: 50, y: 50 }, pointer: 'pen' as const };
+		const hit = { point: { x: 806, y: 496 }, pointer: 'pen' as const };
+		const queued: unknown[] = [];
+		editor.readOnly = true;
+		expect(editor.pointerDown(blank, f)).toBe(false);
+		expect(editor.description).toContain('View only.');
+		editor.onBlank = (id, point) => queued.push({ id, point });
+		expect(editor.description).toContain('Click blank image space to queue another discovery.');
+		expect(editor.description).not.toContain('View only.');
+		editor.pointerDown(hit, f);
+		editor.pointerUp(blank, f);
+		editor.pointerDown(blank, f);
+		editor.cancel();
+		editor.pointerUp(blank, f);
+		expect(editor.pointerDown(blank, f)).toBe(true);
+		editor.load(editor.draft, { keepSelection: true });
+		editor.pointerUp(blank, f);
+		expect(queued).toEqual([{ id: 'new-1', point: blank.point }]);
+		expect(changes).toEqual([]);
+	});
+
 	it('moves a placed point with the pointer without changing its state or the cursor', () => {
 		const { editor, changes } = editorFor({ objects: structuredClone(poseVectors.poses) });
 		const f = frame();

@@ -997,6 +997,8 @@ export const work = {
 		copied: 'Copied the discovery input',
 		discard:
 			'Discarding deletes the listed input from this device. Saved discoveries on the server keep their current versions.',
+		saving: (count: number) =>
+			count > 1 ? `Saving discoveries · ${count - 1} waiting` : 'Saving discovery…',
 		saved: 'Discovery saved.',
 		next: 'Discovery saved. Your next placement is ready to edit.',
 		removed: 'Discovery removed.',
@@ -1174,6 +1176,7 @@ export const pose = {
 	newPose: 'New pose',
 	saveBeforeNext: 'Choose Save discovery before adding another pose.',
 	newPoseHint: 'Answer any point to start a new pose.',
+	queuedPlacement: 'Saving. Click blank image space to queue another discovery.',
 	poseCount: (count: number) =>
 		count === 0 ? 'No poses.' : count === 1 ? '1 pose.' : `${count} poses.`,
 	selected: (name: string, ordinal: number, total: number) =>
