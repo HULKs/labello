@@ -24,6 +24,7 @@ export interface PoseHitContext {
 	/** Whether a press on blank image space answers a slot (an active slot, or a new pose). */
 	canPlace: boolean;
 	readOnly?: boolean;
+	allowBlank?: boolean;
 }
 
 export function poseHitTest(draft: PoseDraft, point: Point, context: PoseHitContext): PoseHit {
@@ -55,7 +56,9 @@ export function poseHitTest(draft: PoseDraft, point: Point, context: PoseHitCont
 		point.y >= 0 &&
 		point.x <= context.image.width &&
 		point.y <= context.image.height;
-	return context.canPlace && !context.readOnly && onImage ? { kind: 'place' } : { kind: 'none' };
+	return (context.allowBlank || (context.canPlace && !context.readOnly)) && onImage
+		? { kind: 'place' }
+		: { kind: 'none' };
 }
 
 export function poseCursor(hit: PoseHit): string {

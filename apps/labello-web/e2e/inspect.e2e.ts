@@ -6,6 +6,13 @@ const results = (page: Page) => page.getByTestId('inspect-results');
 const detail = (page: Page) => page.getByTestId('inspect-detail');
 const count = (page: Page) => page.getByTestId('inspect-count');
 
+async function openGrid(page: Page, route: string) {
+	await page.goto(route);
+	// A cold Vite shard can still be loading the route when navigation finishes.
+	// Start the normal count and interaction deadlines once the filter bar mounts.
+	await expect(page.getByTestId('inspect-filters')).toBeVisible({ timeout: 15_000 });
+}
+
 async function seedTimeline(page: Page, variant: 'narrow' | 'edge' | 'short') {
 	await page.addInitScript((fixture) => {
 		const send = window.fetch.bind(window);
@@ -55,9 +62,8 @@ test.describe('inspect', () => {
 	test.use({ viewport: { width: 1440, height: 1000 } });
 
 	test('rechecks the current grid generation on stream resync', async ({ page }) => {
-		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
-		// Initial navigation includes the cold Vite module graph. Time the resync separately.
-		await expect(count(page)).toHaveText('96 images', { timeout: 15_000 });
+		await openGrid(page, '/datasets/robots/inspect?scenario=dataAdmin');
+		await expect(count(page)).toHaveText('96 images');
 		await expect(page.getByRole('button', { name: 'Connection: Connected' })).toBeVisible();
 		const check = page.waitForRequest(
 			(request) => {
@@ -78,7 +84,7 @@ test.describe('inspect', () => {
 	test('opens an image from the grid, steps with J and K, and closes back to its tile', async ({
 		page
 	}) => {
-		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		await openGrid(page, '/datasets/robots/inspect?scenario=dataAdmin');
 		await expect(count(page)).toHaveText('96 images');
 		await results(page).getByRole('link', { name: 'frame_0003.png' }).click();
 		await expect(page).toHaveURL(/image=img-0003/);
@@ -163,7 +169,7 @@ test.describe('inspect', () => {
 	test('keeps the list position when Back closes the image and after leaving the route', async ({
 		page
 	}) => {
-		await page.goto('/datasets/ds/inspect?scenario=claimed');
+		await openGrid(page, '/datasets/ds/inspect?scenario=claimed');
 		await expect(count(page)).toHaveText('240 images');
 		await results(page).evaluate((element) => (element.scrollTop = 1850));
 		const tile = results(page).getByRole('link', { name: 'frame_0101.png' });
@@ -188,7 +194,7 @@ test.describe('inspect', () => {
 
 	test('resets the scrubber after a jump when filters shrink the result set', async ({ page }) => {
 		await page.setViewportSize({ width: 1288, height: 540 });
-		await page.goto('/datasets/robots/inspect?scenario=dataAdmin');
+		await openGrid(page, '/datasets/robots/inspect?scenario=dataAdmin');
 		const slider = page.getByRole('slider', { name: 'Image position' });
 		await expect(count(page)).toHaveText('96 images');
 		await page.getByRole('button', { name: 'Jump to image' }).click();

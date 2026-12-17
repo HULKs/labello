@@ -22,6 +22,7 @@
 
 	const id = $props.id();
 	const objects = $derived(selectablePoses(editor.draft));
+	const contextSummary = $derived(editor.contextSummary);
 	let list = $state<HTMLUListElement>();
 	let focusIndex = $state(0);
 	const current = $derived(
@@ -34,7 +35,11 @@
 	function detail(object: PoseObject): string {
 		const template = editor.templateOf(object);
 		const editing = object.id === editor.selectedId && isEditable(object) && !editor.readOnly;
-		const state = editing ? canvasCopy.editingState : canvasCopy.roles[object.role];
+		const state = editor.pendingDiscoveryIds.includes(object.id)
+			? copy.discoveryDraft
+			: editing
+				? canvasCopy.editingState
+				: canvasCopy.roles[object.role];
 		if (!template) return `${state}. ${copy.templateUnavailable}`;
 		const progress = poseProgress(template, object.slots);
 		return `${state}, ${copy.answered(progress.answered, progress.total)}`;
@@ -67,6 +72,9 @@
 	}
 </script>
 
+{#if contextSummary}
+	<p class="px-4 text-sm text-lb-muted">{contextSummary}</p>
+{/if}
 {#if objects.length}
 	<ul
 		bind:this={list}
@@ -128,6 +136,6 @@
 			</li>
 		{/each}
 	</ul>
-{:else}
+{:else if !contextSummary}
 	<p class={cn('px-4 py-3 text-sm text-lb-muted', className)}>{copy.noPoses}</p>
 {/if}

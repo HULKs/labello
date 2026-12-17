@@ -6,6 +6,7 @@ import type {
 	AnnotationCommand,
 	AnnotationIntent,
 	ClaimBlockReason,
+	EditorChange,
 	ErrorEnvelope,
 	ExclusionCategory,
 	QueueChoices,
@@ -856,6 +857,47 @@ export class WorkCoordinator {
 		this.#scheduleSave(serverSaveDelay);
 	}
 
+	/** A save freezes its command, but the same image can still receive new blank-space hits. */
+	canQueuePlacement(target: DisplayedItem | undefined): target is DisplayedItem {
+		const view = this.view;
+		const draft = this.draft;
+		return (
+			!!target &&
+			view.kind === 'claimed' &&
+			view.displayed &&
+			this.#holds(view.item, target) &&
+			target.baseline === baselineOf(view.item) &&
+			view.confirmation.kind === 'sending' &&
+			view.confirmation.decision === 'saveDiscovery' &&
+			view.item.editor?.template?.keypoints.length === 1 &&
+			view.item.editor.capabilities.includes('createDiscovery') &&
+			draft?.protection === 'ready' &&
+			!draft.conflict &&
+			draft.local.kind === 'overview'
+		);
+	}
+
+	queuePlacement(target: DisplayedItem | undefined, change: EditorChange): void {
+		const draft = this.draft;
+		const current = this.#current;
+		if (
+			!this.canQueuePlacement(target) ||
+			!current ||
+			draft?.local.kind !== 'overview' ||
+			!this.#holds(current.item, target) ||
+			change.kind !== 'add' ||
+			!discoveryCommand(current.item, change) ||
+			draft.local.changes.some((entry) => entry.annotationId === change.annotationId)
+		)
+			return;
+		// The receipt may already have retired the last change while its
+		// device record is being removed. Protect this as the next draft.
+		if (!draft.local.changes.length) current.discoveryAttempt = { next: change.annotationId };
+		draft.local = { kind: 'overview', changes: [...draft.local.changes, change] };
+		draft.sequence += 1;
+		this.#persist();
+	}
+
 	/** Read the device record again after a failed read. */
 	retryProtection(target: ItemIdentity | undefined): void {
 		const current = this.#current;
@@ -1323,7 +1365,7 @@ export class WorkCoordinator {
 					change.kind === 'remove'
 						? copy.discovery.deleted(change.annotationId, change.expectedVersion)
 						: [
-								copy.discovery.name(change.annotationId === attempt.next),
+								copy.discovery.name(change.annotationId !== attempt.saving),
 								copy.stranded.values(change.geometry)
 							].join(' · ')
 				);
@@ -2941,10 +2983,20 @@ export class WorkCoordinator {
 			this.#setConfirmation({ kind: 'failed', failure: { kind: 'unreachable' } });
 			return true;
 		}
+		// Appended placements cannot change the command captured by decide().
+		const compared =
+			decision.kind === 'saveDiscovery' &&
+			draft?.local.kind === 'overview' &&
+			seen.local?.kind === 'overview'
+				? {
+						kind: 'overview' as const,
+						changes: draft.local.changes.slice(0, seen.local.changes.length)
+					}
+				: draft?.local;
 		if (
 			concludes(decision) &&
 			(baselineOf(current.item) !== seen.baseline ||
-				(!!draft && !!seen.local && !sameContent(draft.local, seen.local)))
+				(!!compared && !!seen.local && !sameContent(compared, seen.local)))
 		) {
 			this.#setConfirmation({ kind: 'conflict' });
 			return true;
@@ -2981,7 +3033,12 @@ export class WorkCoordinator {
 			if (local.kind !== 'overview') return true;
 			const saving = local.changes.find((change) => change.annotationId === decision.localId);
 			const rapid =
-				saving && rapidDiscovery(current.item, { kind: 'overview', changes: [saving] }, local);
+				saving &&
+				rapidDiscovery(
+					current.item,
+					{ kind: 'overview', changes: [saving] },
+					{ kind: 'overview', changes: local.changes.slice(0, 2) }
+				);
 			const attempt = { saving: decision.localId, next: decision.next ?? rapid?.next, operationId };
 			const persisted = await this.#rememberDiscovery(current, draft, attempt);
 			if (this.#current !== current || epoch !== this.#epoch) return true;
@@ -3111,6 +3168,13 @@ export class WorkCoordinator {
 			current.pendingDecision = undefined;
 		}
 		if (outcome?.outcome === 'confirmed' || outcome?.outcome === 'reviewed') {
+			// A required follow-up pass says what remains, not what the reviewer submitted.
+			const announce =
+				outcome.outcome === 'confirmed'
+					? copy.confirmed
+					: body.intent.kind === 'submitCorrection'
+						? copy.decisions.corrected
+						: copy.decisions.approved;
 			const displayed =
 				outcome.outcome === 'reviewed'
 					? outcome.displayedNext
@@ -3153,12 +3217,6 @@ export class WorkCoordinator {
 				this.#beginAcquire();
 				this.#consumeReservation(displayed);
 				void this.#boundary(current.selection, current.token);
-				const announce =
-					outcome.outcome === 'confirmed'
-						? copy.confirmed
-						: outcome.requiredNextPass
-							? copy.decisions.corrected
-							: copy.decisions.approved;
 				await this.#openDisplayed(
 					current.selection,
 					current.token,
@@ -3166,6 +3224,11 @@ export class WorkCoordinator {
 					announce,
 					this.#deviceChanges === deviceChanges ? checkedEmpty : undefined
 				);
+				return;
+			}
+			if (outcome.outcome === 'reviewed') {
+				void this.#discardDeviceRecord(current, draft, current.confirmCovers);
+				await this.#advance(epoch, current, announce, copy.decisions.next(announce), true);
 				return;
 			}
 		}
@@ -3186,12 +3249,6 @@ export class WorkCoordinator {
 			const ranking = this.#boundary(selection, current.token, terminal);
 			if (terminal && (await this.#resume(next, ranking)) === obsolete) return;
 			await this.#show(next, selection, current.token, outcome.next, 0, copy.confirmed);
-			return;
-		}
-		if (outcome?.outcome === 'reviewed') {
-			void this.#discardDeviceRecord(current, draft, current.confirmCovers);
-			const done = outcome.requiredNextPass ? copy.decisions.corrected : copy.decisions.approved;
-			await this.#advance(epoch, current, done, copy.decisions.next(done), true);
 			return;
 		}
 		if (
@@ -3293,7 +3350,6 @@ export class WorkCoordinator {
 			!current.discoveryReceipt
 		)
 			return;
-		const leftover = draft.local.changes.filter((change) => change.annotationId !== attempt.saving);
 		const result = await this.#api.displayWork(this.#targetOf(current));
 		if (this.#current !== current || epoch !== this.#epoch) return;
 		if (!result.ok) {
@@ -3330,13 +3386,19 @@ export class WorkCoordinator {
 				? !recorded
 				: !!recorded &&
 					(body.intent.kind !== 'editDiscovery' || recorded.version > body.intent.expectedVersion);
-		if (!visible || (attempt.next && !rememberedPlacement(item, draft.local, attempt.next))) {
+		// Placements can arrive during either the command or the following display read.
+		const leftover = draft.local.changes.filter((change) => change.annotationId !== attempt.saving);
+		if (
+			!visible ||
+			(attempt.next && !rememberedPlacement(item, draft.local, attempt.next)) ||
+			leftover.some((change) => change.kind !== 'add' || !discoveryCommand(item, change))
+		) {
 			this.#setConfirmation({ kind: 'refreshDiscovery' });
 			return;
 		}
 		current.pendingConfirm = undefined;
 		current.pendingDecision = undefined;
-		current.discoveryAttempt = attempt.next ? { next: attempt.next } : undefined;
+		current.discoveryAttempt = leftover[0] ? { next: leftover[0].annotationId } : undefined;
 		current.discoveryReceipt = undefined;
 		current.item = item;
 		current.revision = item.revision;
@@ -3345,6 +3407,9 @@ export class WorkCoordinator {
 		draft.server = found.server;
 		draft.local = { kind: 'overview', changes: leftover };
 		draft.sequence += 1;
+		// Show the committed pose and the remaining draft together. The
+		// command stays busy while the device catches up with the receipt.
+		if (this.view.kind === 'claimed') this.view = { ...this.view, item };
 
 		if (!leftover.length && !found.server.changes.length) {
 			draft.serverSequence = draft.sequence;
@@ -3356,10 +3421,25 @@ export class WorkCoordinator {
 		if (this.#current !== current || epoch !== this.#epoch) return;
 		this.view = { kind: 'claimed', item, displayed: true, confirmation: { kind: 'idle' } };
 		if (draft.device === 'failed') return;
+		// Each additional placement asks to save its predecessor. Re-enter the
+		// normal decision lane only after this receipt and device write settled.
+		const [first, next] = draft.local.changes;
+		if (first && next && item.editor.template?.keypoints.length === 1) {
+			this.decide(
+				{
+					selection: current.selection,
+					assignmentId: item.assignmentId,
+					imageId: item.imageId,
+					baseline: baselineOf(item)
+				},
+				{ kind: 'saveDiscovery', localId: first.annotationId, next: next.annotationId }
+			);
+			return;
+		}
 		this.status =
 			body.intent.kind === 'removeDiscovery'
 				? copy.discovery.removed
-				: leftover.length
+				: first
 					? copy.discovery.next
 					: copy.discovery.saved;
 	}
