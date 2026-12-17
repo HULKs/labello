@@ -82,12 +82,16 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	canCreate = $state(false);
 	/** A staged discovery must be saved or discarded before switching objects. */
 	pendingObject = $state<string>();
+	/** During a save the host may accept blank hits without unlocking the draft. */
+	onBlank = $state<(id: string, point: Point, image: Size) => void>();
 	/** The visible part of the image, kept by the overlay, so list answers can place without a pointer. */
 	visible: Rect | undefined;
 	image: Size | undefined;
 	#readOnly = $state(false);
 	#revision = $state(0);
 	#history = new EditHistory<PoseDraft>();
+	/** Explicit point-list and keyboard selection arm one click to reposition a single point. */
+	#replacePoint = false;
 	#className: (classId: string) => string | undefined;
 	#newId: () => string;
 	#onChange: ((change: PoseChange) => void) | undefined;
@@ -109,7 +113,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 
 	/** Select only. Turning it on abandons any gesture in flight (CNV-08). */
 	set readOnly(value: boolean) {
-		if (value) this.cancel();
+		if (value && !this.readOnly) this.cancel();
 		this.#readOnly = value;
 	}
 
@@ -134,6 +138,23 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 
 	get creating(): boolean {
 		return this.#creating;
+	}
+
+	get canStartPose(): boolean {
+		if (this.readOnly || this.gesture || !this.newTemplate) return false;
+		const selected = this.selected;
+		if (!selected || !isEditable(selected)) return true;
+		const template = this.templateOf(selected);
+		return (
+			!!template && poseProgress(template, selected.slots).complete && selected.slots.some(hasPoint)
+		);
+	}
+
+	/** Exit point editing without changing the draft or sending a decision. */
+	startPose(): boolean {
+		if (!this.canStartPose) return false;
+		this.select(undefined);
+		return true;
 	}
 
 	/** The template whose slots the point list shows: the selected pose's, or the new pose's. */
@@ -209,9 +230,11 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 
 	/** Replace the draft from the host (a claim, a recovered draft). Clears undo. */
 	load(draft: PoseDraft, options: { keepSelection?: boolean } = {}): void {
-		this.cancel();
+		// A receipt on this image may land between press and release.
+		if (!this.onBlank || this.gesture?.kind !== 'place' || !options.keepSelection) this.cancel();
 		this.draft = draft;
 		this.#history.clear();
+		this.#replacePoint = false;
 		this.#revision += 1;
 		this.placeOccluded = false;
 		const keep = options.keepSelection && findPose(draft, this.selectedId);
@@ -237,6 +260,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 		this.cancel();
 		this.#history.record(this.draft);
 		this.#revision += 1;
+		this.#replacePoint = false;
 		this.draft = draft;
 		const selected = findPose(draft, this.selectedId);
 		if (selected) this.activeSlot = firstOpenSlot(selected.slots);
@@ -258,6 +282,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 		const next = cause === 'undo' ? this.#history.undo(this.draft) : this.#history.redo(this.draft);
 		if (!next) return false;
 		this.#revision += 1;
+		this.#replacePoint = false;
 		this.draft = next;
 		this.placeOccluded = false;
 		const selected = findPose(next, this.selectedId);
@@ -307,6 +332,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 					: 0
 				: undefined;
 		}
+		this.#replacePoint = false;
 		this.placeOccluded = false;
 	}
 
@@ -316,6 +342,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 		if (index < 0 || index >= count) return;
 		if (this.activeSlot !== index) this.#history.seal();
 		this.activeSlot = index;
+		this.#replacePoint = true;
 		this.placeOccluded = false;
 	}
 
@@ -369,6 +396,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 		}
 		if (!edit) return false;
 		if (group === undefined) this.#history.seal();
+		this.#replacePoint = false;
 		this.apply(edit, group);
 		// A newly answered slot moves the cursor on ("Place next"); changing or
 		// clearing an answer keeps it where the person is working.
@@ -506,6 +534,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 			pointer: input.pointer,
 			selectedId: this.selectedId,
 			canPlace: this.#canPlace,
+			allowBlank: this.readOnly && !!this.onBlank,
 			readOnly: this.readOnly
 		});
 		return hit.kind === 'point' && this.pendingObject && hit.id !== this.pendingObject
@@ -540,7 +569,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 
 	pointerMove(input: ToolPointer, frame: ToolFrame): void {
 		const gesture = this.gesture;
-		if (!gesture || this.readOnly) return;
+		if (!gesture || (this.readOnly && (!this.onBlank || gesture.kind !== 'place'))) return;
 		this.gesture = updatePoseGesture(gesture, input.point, frame.image);
 	}
 
@@ -548,7 +577,14 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 		const gesture = this.gesture;
 		if (!gesture) return;
 		this.gesture = undefined;
-		if (this.readOnly || gesture.kind === 'select') return;
+		if (gesture.kind === 'select') return;
+		if (this.readOnly) {
+			if (gesture.kind === 'place' && this.onBlank) {
+				const finished = updatePoseGesture(gesture, input.point, frame.image);
+				if (finished.kind === 'place') this.onBlank(this.#newId(), finished.preview, frame.image);
+			}
+			return;
+		}
 		const finished = updatePoseGesture(gesture, input.point, frame.image);
 		this.image = frame.image;
 		if (finished.kind === 'move') {
@@ -565,7 +601,10 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 	/** Blank-space placement: the active slot, or a new pose once the selected one is finished. */
 	#placeAt(point: Point): void {
 		const selected = this.selected;
-		if (selected && isEditable(selected) && this.activeSlot !== undefined) {
+		// A pointer hit selects a point for dragging, nudging or clearing. On
+		// a completed one-point template, blank space still adds another pose.
+		const addSingle = selected?.slots.length === 1 && !this.#replacePoint && this.canStartPose;
+		if (!addSingle && selected && isEditable(selected) && this.activeSlot !== undefined) {
 			this.answer(this.activeSlot, this.#placement(point));
 			return;
 		}
@@ -597,6 +636,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 			return true;
 		}
 		if (this.gesture) return false;
+		if (event.key === 'Escape' && this.selected) return this.startPose();
 		if (event.key === 'Enter' && !event.shiftKey) {
 			const index = this.activeSlot;
 			if (index === undefined || !this.canEdit) {
@@ -670,7 +710,7 @@ export class PoseEditor implements EditingTool<PoseDraft> {
 				)
 			);
 		}
-		if (this.readOnly) parts.push(canvasCopy.readOnly);
+		if (this.readOnly) parts.push(this.onBlank ? copy.queuedPlacement : canvasCopy.readOnly);
 		else if (this.canEdit) parts.push(copy.keys);
 		return parts.join(' ');
 	}

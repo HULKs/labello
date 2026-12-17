@@ -50,7 +50,7 @@
 					choice === JSON.stringify([entry.id, localId]) &&
 					work.recoverablePlacement(seen, entry, localId)
 				) {
-					return { entry, localId, next: entry.discoveryAttempt.next === localId };
+					return { entry, localId, next: entry.discoveryAttempt.saving !== localId };
 				}
 			}
 		}
@@ -133,10 +133,10 @@
 										? copy.discovery.unresolved
 										: copy.discovery.pendingNext}
 								</p>
-								{#each entry.geometry.changes as change (change.annotationId)}
+								{#each entry.geometry.changes as change, index (change.annotationId)}
 									{#if change.kind !== 'remove'}
 										<p>
-											{copy.discovery.name(change.annotationId === entry.discoveryAttempt.next)} · {copy.stranded.values(
+											{copy.discovery.name(change.annotationId !== entry.discoveryAttempt.saving)} · {copy.stranded.values(
 												change.geometry
 											)}
 										</p>
@@ -145,10 +145,13 @@
 												<input
 													type="radio"
 													name="recover-placement"
+													aria-label={`${copy.discovery.select(change.annotationId !== entry.discoveryAttempt.saving)} ${index + 1} · ${copy.stranded.values(change.geometry)}`}
 													value={JSON.stringify([entry.id, change.annotationId])}
 													bind:group={choice}
 												/>
-												{copy.discovery.select(change.annotationId === entry.discoveryAttempt.next)}
+												{copy.discovery.select(
+													change.annotationId !== entry.discoveryAttempt.saving
+												)}
 											</label>
 										{/if}
 									{:else}

@@ -47,6 +47,7 @@ const reads = [
 	'viewFor',
 	'draftFor',
 	'editable',
+	'canQueuePlacement',
 	'hasUnsavedInput',
 	'leavingLosesInput',
 	'state',
@@ -71,6 +72,8 @@ const reads = [
  */
 const direct = [
 	'edit',
+	// Adds only to the local draft behind an already activated discovery save.
+	'queuePlacement',
 	'settle',
 	'saveBarrier',
 	'prepareSessionChange',
