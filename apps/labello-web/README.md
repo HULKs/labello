@@ -65,6 +65,9 @@ clears it until the server supplies a fresh sample.
   The server authorizes every read. A 401 makes the shell ask `GET /me` again,
   except for replies to a retired workspace. An unknown dataset and one
   without a role read the same.
+- **Browser titles.** Annotate and Review show the destination, the authorized
+  dataset name and Labello in the tab. While checking access or denying a
+  route, the shell resets the title to Labello.
 - **Deep links survive sign-in.** A signed-out visit to a protected route goes
   to `/login?next=<path>`; `next` is accepted only as an in-app path
   (`navigation/next.ts`). GitHub sign-in passes the same path as `returnTo`.
@@ -419,7 +422,9 @@ The coordinator implements decision 13 and F6 over `/workspaces` and
   are ready. A conversion frames the dashed source box under the pose, even
   before the first point is placed. Untouched companion boxes frame the linked
   points with at least 8% of each image dimension before the usual focus margin.
-  Draft edits and original-detail loading preserve manual zoom and pan.
+  Switching from Objects to Overview fits the entire image, even when both
+  passes share it. Edits, saves and loading original detail preserve
+  manual zoom and pan.
 - **Decisions.** Every decision is a catalog action (`Space` confirms,
   `X` skips, `A`/`D` accept or discard a prediction, `N` marks an optional
   keypoint Not present). They open once the server records the item as
