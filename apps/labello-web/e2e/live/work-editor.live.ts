@@ -105,12 +105,22 @@ test('reacquires the selected guide and creates, edits and removes individual di
 		.click();
 	for (let index = 0; index < 2; index++) {
 		await expect(progress(page)).toContainText(`${index} of 2 guides resolved`);
+		await expect
+			.poll(async () => Number(await canvas(page).getAttribute('data-zoom')))
+			.toBeGreaterThan(1);
 		await saveGuide(page);
 	}
 	await expect(page.getByTestId('work-item')).toHaveCount(0);
 	await openWorkflow(page, 'discovered-robots', 'Overview');
 	await expect(progress(page)).toContainText('2 of 2 guides resolved');
+	await expect(canvas(page).locator('[data-form="context"] [data-mark="point"]')).toHaveCount(2);
+	await expect(canvas(page)).toHaveAccessibleDescription(/^2 poses shown for reference\./);
+	await expect(page.getByTestId('work-inspector')).toContainText('2 poses shown for reference.');
+	await expect(page.getByTestId('pose-list')).toHaveCount(0);
 	await progress(page).scrollIntoViewIfNeeded();
+	// This is the same image as the two guides. The first Overview must show both.
+	await expect(canvas(page)).toHaveAttribute('data-zoom', '1');
+	await expect(canvas(page).locator('img')).toBeInViewport({ ratio: 0.999 });
 	await page.screenshot({ path: test.info().outputPath('overview.png'), animations: 'disabled' });
 	const boxOption = progress(page).getByRole('radio', { name: 'Select source box 2' });
 	await boxOption.press('Space');
@@ -139,7 +149,10 @@ test('reacquires the selected guide and creates, edits and removes individual di
 	await expect(page.getByTestId('guide-panel')).toHaveCount(0);
 	await expect(progress(page)).toContainText('Overview unconfirmed');
 
+	const poses = page.getByTestId('pose-list').getByRole('option');
+	const drafts = poses.filter({ hasText: 'Discovery draft' });
 	await point(page, 0.31, 0.76);
+	await expect(drafts).toHaveCount(1);
 	await expect(page.getByRole('button', { name: 'Save discovery', exact: true })).toBeVisible();
 	const delivered = process.env.LABELLO_E2E_DISCOVERY_RECEIPT === 'delivered';
 	if (delivered) {
@@ -162,6 +175,7 @@ test('reacquires the selected guide and creates, edits and removes individual di
 		await point(page, 0.73, 0.77);
 		await expect(page.getByRole('button', { name: /Retry.*Save discovery/i })).toBeVisible();
 		expect(recorded).toBe(true);
+		await expect(drafts).toHaveCount(2);
 		await page.unroute('**/api/work/command');
 	}
 	await page.reload();
@@ -187,11 +201,21 @@ test('reacquires the selected guide and creates, edits and removes individual di
 	await expect(progress(page)).toContainText('Overview unconfirmed');
 	await recovery.getByRole('button', { name: 'Use next placement as a draft' }).click();
 	await expect(progress(page)).toContainText('1 discovery');
+	await expect(drafts).toHaveCount(1);
+	await expect(poses.filter({ hasText: 'Saved' })).toHaveCount(1);
 	const second = await onCommand(page, 'createDiscovery', () =>
 		page.getByRole('button', { name: 'Save discovery', exact: true }).click()
 	);
 	expect(second).toMatchObject({ outcome: 'committed', discoveryId: expect.any(String) });
 	await expect(progress(page)).toContainText('2 discoveries');
+	await expect(canvas(page)).toHaveAccessibleDescription(
+		/^4 poses\. 2 for reference, 2 in the list\./
+	);
+	await expect(page.getByTestId('work-inspector')).toContainText(
+		'4 poses. 2 for reference, 2 in the list.'
+	);
+	await expect(poses).toHaveCount(2);
+	await expect(drafts).toHaveCount(0);
 	await expect(progress(page)).toContainText('Overview unconfirmed');
 	if (second.outcome !== 'committed' || !second.discoveryId)
 		throw new Error('Missing discovery receipt');
@@ -202,11 +226,13 @@ test('reacquires the selected guide and creates, edits and removes individual di
 	await page.getByTestId('point-list').getByRole('button').first().click();
 	await canvas(page).focus();
 	await page.keyboard.press('ArrowRight');
+	await expect(selected).toContainText('Discovery draft');
 	const edited = await onCommand(page, 'editDiscovery', () =>
 		page.getByRole('button', { name: 'Save discovery changes' }).click()
 	);
 	expect(edited).toMatchObject({ outcome: 'committed', discoveryId: second.discoveryId });
 	await expect(progress(page)).toContainText('Derived from pose version 2');
+	await expect(drafts).toHaveCount(0);
 	await selected.click();
 	await canvas(page).focus();
 	await page.keyboard.press('Delete');

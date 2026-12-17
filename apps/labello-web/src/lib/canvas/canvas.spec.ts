@@ -24,7 +24,7 @@ import { changesFrom, draftFromAnnotations } from './tools/box/codec.js';
 import { BoxEditor, type BoxChange } from './tools/box/editor.svelte.js';
 import type { BoxDraft } from './tools/box/model.js';
 import { dashedOutlinePath, edgeDashes } from './tools/box/outline.js';
-import { fitView, transformOf, visibleImageRect } from './transform.js';
+import { fitView, focusView, resizeView, transformOf, visibleImageRect } from './transform.js';
 import type { ToolFrame } from './types.js';
 
 const manifest = recordedCapabilities as unknown as CapabilityManifest;
@@ -621,6 +621,38 @@ describe('image source', () => {
 });
 
 describe('viewport view changes', () => {
+	it('reframes the current selection on resize until manual navigation or an image change', () => {
+		const desktop = { width: 800, height: 900 };
+		const short = { width: 320, height: 79 };
+		let selection = { x: 400, y: 240, width: 192, height: 360 };
+		const controller = new ViewportController(() => selection);
+		controller.resize(desktop);
+		controller.setImage(image, 'one');
+		controller.focus(selection);
+		selection = { ...selection, x: 800 };
+		controller.setImage(image, 'one');
+		controller.resize(short);
+		expect(controller.view).toEqual(focusView(selection, short, image));
+
+		for (const navigate of [
+			() => controller.zoomIn(),
+			() => controller.pan(15, 5),
+			() => controller.fit()
+		]) {
+			controller.focus(selection);
+			navigate();
+			const manual = controller.view;
+			controller.resize(desktop);
+			expect(controller.view).toEqual(resizeView(manual, short, desktop, image));
+			controller.resize(short);
+		}
+
+		controller.focus(selection);
+		controller.setImage(image, 'two');
+		controller.resize(desktop);
+		expect(controller.view).toEqual(fitView(desktop, image));
+	});
+
 	it('keeps a moving pinch anchored even when zooming out at a pan limit', () => {
 		const controller = new ViewportController();
 		controller.resize(container);

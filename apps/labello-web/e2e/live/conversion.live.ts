@@ -61,11 +61,15 @@ test('D09/D10: Not present on the first keypoint is stored and survives a reload
 	await openWorkflowForm(page, upgradedDataset);
 	await openWorkflow(page, 'Robot pose', 'Overview');
 	await expect(canvas(page).locator('img')).toBeVisible();
+	await openWorkInspector(page);
+	await expect(page.getByTestId('work-inspector')).toContainText('No poses on this image yet.');
+	await expect(canvas(page)).toHaveAccessibleDescription(/^No poses\./);
 	await blur(page);
 	await page.keyboard.press('n');
-	await openWorkInspector(page);
 	await expect(row(page, 'left hand')).toContainText('Not present');
 	await saveCompletedPose(page);
+	await expect(canvas(page)).toHaveAccessibleDescription(/^1 pose\./);
+	await expect(page.getByTestId('pose-list').getByRole('option')).toHaveCount(1);
 
 	await page.reload();
 	await page.getByRole('button', { name: /^Start/ }).click();
@@ -150,6 +154,8 @@ test('converted boxes are reviewed, corrected in Overview and round-trip through
 	await openWorkflow(page, 'posed-robots', 'Overview');
 	await expect(progress).toContainText('2 of 2 guides resolved');
 	await expect(progress).toContainText('1 posed · 1 excluded');
+	await expect(page.getByTestId('work-inspector')).toContainText('1 pose shown for reference.');
+	await expect(canvas(page)).toHaveAccessibleDescription(/^1 pose shown for reference\./);
 	await decide(page, /Submit image/);
 	await expect(page.getByTestId('work-item')).toHaveCount(0);
 
