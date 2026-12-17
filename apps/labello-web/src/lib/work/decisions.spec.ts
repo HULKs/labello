@@ -66,7 +66,8 @@ async function open(
 	store = new MemoryDrafts(),
 	owner = 'reviewer',
 	generation = claimed.generation,
-	source: WorkspaceItem['source'] = null
+	source: WorkspaceItem['source'] = null,
+	prepareNext = false
 ) {
 	const selection: WorkflowSelection = {
 		datasetId: 'ds',
@@ -84,6 +85,7 @@ async function open(
 		revision: `r${server.revision}`,
 		editor: server.editor
 	});
+	const next = prepareNext ? { ...item(), assignmentId: 'next', imageId: 'another' } : undefined;
 	const sent: AnnotationCommand[] = [];
 	const answers: ((body: AnnotationCommand) => ApiResult<AnnotationCommandOutcome> | undefined)[] =
 		[];
@@ -98,8 +100,12 @@ async function open(
 	};
 	const api = {
 		openWorkspace: () => ok({ workspaceToken: 'tab' }),
-		acquireWork: () =>
-			ok(server.done ? { outcome: 'empty' } : { outcome: 'claimed', item: item() }),
+		acquireWork: ({ prefetch }: { prefetch?: boolean }) =>
+			ok(
+				server.done
+					? { outcome: 'empty' }
+					: { outcome: 'claimed', item: prefetch && next ? next : item() }
+			),
 		displayWork: () => {
 			const forced = displays.shift();
 			if (forced) return Promise.resolve(forced);
@@ -129,8 +135,54 @@ async function open(
 	};
 	const confirmation = () => (work.view.kind === 'claimed' ? work.view.confirmation.kind : 'gone');
 	const intents = () => sent.map((body) => body.intent.kind);
-	return { work, server, sent, answers, displays, store, seen, confirmation, intents };
+	return { work, server, sent, answers, displays, store, seen, confirmation, intents, next };
 }
+
+describe.each(['prepared next item', 'empty queue'])('review announcement with %s', (advance) => {
+	it.each([
+		['objects', 'approveUnchanged', 'Approved.'],
+		['objects', 'submitCorrection', 'Correction submitted.'],
+		['overview', 'approveUnchanged', 'Approved.'],
+		['overview', 'submitCorrection', 'Correction submitted.']
+	] as const)(
+		'reports %s %s independently of the follow-up pass',
+		async (pass, decision, status) => {
+			const source =
+				pass === 'objects' ? { kind: 'annotation' as const, annotationId: 'robot' } : null;
+			const { work, server, answers, seen, intents, next } = await open(
+				'review',
+				editor(),
+				undefined,
+				undefined,
+				undefined,
+				source,
+				advance === 'prepared next item'
+			);
+			if (next) await vi.waitFor(() => expect(work.upcoming).toContain(next.imageId));
+			if (decision === 'submitCorrection') work.edit(seen(), proposal(0.3));
+			answers.push(({ operationId }) => {
+				server.done = true;
+				return {
+					ok: true,
+					value: {
+						outcome: 'reviewed',
+						receipt: { operationId, eventId: 'done' },
+						requiredNextPass: pass === 'objects' ? 'overview' : null,
+						displayedNext: next
+					}
+				};
+			});
+			work.confirm(seen());
+			await vi.waitFor(() =>
+				expect(work.view).toMatchObject(
+					next ? { kind: 'claimed', item: { imageId: next.imageId } } : { kind: 'empty' }
+				)
+			);
+			expect(intents()).toEqual([decision]);
+			expect(work.status).toBe(status);
+		}
+	);
+});
 
 describe('a decision is made on what is displayed', () => {
 	it('refuses a decision on another version than the current one', async () => {
