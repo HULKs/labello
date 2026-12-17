@@ -93,6 +93,8 @@ for (const stacked of [false, true]) {
 		await page.setViewportSize({ width: 320, height: 320 });
 		if (stacked) {
 			await page.evaluate(() => (document.documentElement.style.fontSize = '20px'));
+			// The desktop canvas can already be tall enough before the sidebars unmount.
+			await expect(page.getByTestId('work-workspace').getByRole('complementary')).toHaveCount(0);
 			await expect
 				.poll(() => canvas(page).evaluate((el) => el.clientHeight))
 				.toBeGreaterThanOrEqual(44);
