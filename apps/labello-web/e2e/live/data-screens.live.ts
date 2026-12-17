@@ -807,12 +807,8 @@ test('Inspect keeps the last complete marks after a transient refresh failure, b
 	// otherwise reach the server between unroute and the next route.
 	const read = `**/inspect/${first}/annotations?*`;
 	let failure: { status: 403 | 503; requests?: WeakSet<Request> } | undefined = { status: 503 };
-	const recovery = Promise.withResolvers<void>();
-	await page.route(read, async (route) => {
-		if (!failure) {
-			await recovery.promise;
-			return route.continue();
-		}
+	await page.route(read, (route) => {
+		if (!failure) return route.continue();
 		failure.requests?.add(route.request());
 		return route.fulfill({ status: failure.status, json: {} });
 	});
@@ -826,16 +822,17 @@ test('Inspect keeps the last complete marks after a transient refresh failure, b
 		'aria-disabled',
 		'true'
 	);
-	// A background read must not clear the alert before Retry can start its own read.
-	failure = undefined;
-	try {
-		await Promise.all([
-			page.waitForRequest(read),
-			alert.getByRole('button', { name: 'Retry' }).click()
-		]);
-	} finally {
-		recovery.resolve();
-	}
+	// Keep background reads failing until the click reaches Retry. Capture runs
+	// before the app's handler, so its refetch can recover the annotations.
+	const retryButton = alert.getByRole('button', { name: 'Retry' });
+	await page.exposeFunction('restoreAnnotations', () => {
+		failure = undefined;
+	});
+	await retryButton.evaluate((button) => {
+		const { restoreAnnotations } = window as typeof window & { restoreAnnotations: () => void };
+		button.addEventListener('click', () => restoreAnnotations(), { capture: true, once: true });
+	});
+	await retryButton.click();
 	await expect(overlay.getByRole('img')).toHaveCount(2);
 	await expect(alert).toHaveCount(0);
 	failure = { status: 403 };
