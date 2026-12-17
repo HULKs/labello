@@ -276,7 +276,7 @@
 
 	// svelte-ignore state_referenced_locally
 	const source = new ImageSource({ fetch: imageFetch });
-	const controller = new ViewportController();
+	const controller = new ViewportController(focusTarget);
 	let editor = $state.raw<EditingTool | undefined>();
 	let displayed = $state.raw<Displayed | undefined>();
 	let canvas = $state<{ reset(original: WorkContent): void; focusTarget(): Rect | undefined }>();
@@ -788,8 +788,12 @@
 		work.edit(target, { ...local, comment });
 	}
 
+	function focusTarget() {
+		return comparing ? compareTool.focusTarget : canvas?.focusTarget();
+	}
+
 	offerViewportActions(controller, {
-		focusTarget: () => (comparing ? compareTool.focusTarget : canvas?.focusTarget()),
+		focusTarget,
 		source: () => source
 	});
 	// A comparison covers the proposal without unloading it or its undo history.

@@ -105,18 +105,40 @@
 	const dashed = (rect: Rect, style: { dash: readonly number[] }) =>
 		dashedOutlinePath(rect, { dash: style.dash[0] ?? 8, gap: style.dash[1] ?? 6, arm: 12 });
 
-	// The tag: outside the top-left corner, flipped below or inside when the frame clips it.
+	// Keep the tag outside the box, including its 5px handles and 2px halo.
 	const tagHeight = 22;
 	let tagWidth = $state(0);
 	const tagPosition = $derived.by(() => {
 		if (!tagged) return undefined;
 		const { rect } = tagged;
-		let top = rect.y - tagHeight - 2;
-		if (top < 0) top = rect.y + rect.height + 2;
-		if (top + tagHeight > frame.container.height) top = Math.max(0, rect.y + 2);
-		const left = Math.min(Math.max(0, rect.x), Math.max(0, frame.container.width - tagWidth));
-		const small = rect.width < 24 || rect.height < 24;
-		return { top, left, small };
+		const { width, height } = frame.container;
+		const gap = showHandles ? 9 : 2;
+		const above = rect.y - tagHeight - gap;
+		const below = rect.y + rect.height + gap;
+		if (above >= 0 || below + tagHeight <= height) {
+			return {
+				top: above >= 0 ? above : below,
+				left: Math.min(Math.max(0, rect.x), Math.max(0, width - tagWidth)),
+				maxWidth: width,
+				side: false,
+				small: rect.width < 24 || rect.height < 24
+			};
+		}
+
+		// Short frames can have room only beside the selection. Constrain long
+		// class names there, keeping the live dimensions and glyph intact.
+		const before = rect.x - gap;
+		const after = width - rect.x - rect.width - gap;
+		const room = Math.max(before, after);
+		// Give the handles priority when even a compact size tag cannot fit.
+		if (room < 100 || height < tagHeight) return undefined;
+		return {
+			top: Math.min(Math.max(0, rect.y), height - tagHeight),
+			left: after >= before ? width - after : Math.max(0, before - tagWidth),
+			maxWidth: room,
+			side: true,
+			small: false
+		};
 	});
 	const tagSize = $derived(tagged ? pixelSize(tagged.original) : undefined);
 	const tagClass = $derived(tagged ? editor.className(tagged.classId) : '');
@@ -365,7 +387,10 @@
 	{@const color = colorOf({ classId: tagged.classId })}
 	<div
 		bind:offsetWidth={tagWidth}
-		class="absolute flex h-[22px] items-center gap-1.5 rounded-mark border border-black px-1.5 text-xs leading-none font-bold whitespace-nowrap"
+		class="absolute flex h-[22px] items-center overflow-hidden rounded-mark border border-black text-xs leading-none font-bold whitespace-nowrap {tagPosition.side
+			? 'gap-1 px-1'
+			: 'gap-1.5 px-1.5'}"
+		style:max-width="{tagPosition.maxWidth}px"
 		style:top="{tagPosition.top}px"
 		style:left="{tagPosition.left}px"
 		style:background-color={color}
@@ -373,11 +398,11 @@
 		data-testid="active-tag"
 		aria-hidden="true"
 	>
-		<svg width="10" height="10" viewBox="0 0 14 14" aria-hidden="true">
+		<svg class="shrink-0" width="10" height="10" viewBox="0 0 14 14" aria-hidden="true">
 			<path d={glyphOf(tagged.classId)} fill={classInk} />
 		</svg>
-		<span>{tagged.suggested ? copy.suggested(tagClass) : tagClass}</span>
-		<span class="font-mono font-medium tabular-nums" data-testid="active-size">
+		<span class="truncate">{tagged.suggested ? copy.suggested(tagClass) : tagClass}</span>
+		<span class="shrink-0 font-mono font-medium tabular-nums" data-testid="active-size">
 			{copy.size(tagSize.width, tagSize.height)}
 		</span>
 	</div>
