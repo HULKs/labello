@@ -1407,6 +1407,8 @@ export const workspace = {
 	},
 	switchSuggestion: {
 		region: 'Workflow suggestion',
+		open: 'Workflow panel, suggested switch',
+		prompt: 'Switch?',
 		kind: (kind?: string) =>
 			kind === 'skeleton' ? 'Keypoints' : kind === 'bounding_box' ? 'Bounding boxes' : undefined,
 		reasons: {
