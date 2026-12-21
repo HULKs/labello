@@ -2204,12 +2204,23 @@ pub(crate) fn append_guide_invalidation_payloads(
                 TaskStatus::Submitted | TaskStatus::Completed
             )
         }) {
-            payloads.push(task_state_payload(
-                &task_id,
-                TaskStatus::NeedsCorrection,
-                None,
-                now,
-            ));
+            // A history submission can edit and reconfirm a terminal task
+            // before the first autosave. Replay validates the confirmation
+            // against the edited state. Only other affected tasks need work.
+            let reconfirmed = payloads.iter().any(|payload| {
+                matches!(
+                    payload, EventPayload::MigrationFullImageConfirmed { confirmation }
+                        if confirmation.task_id == task_id
+                )
+            });
+            if !reconfirmed {
+                payloads.push(task_state_payload(
+                    &task_id,
+                    TaskStatus::NeedsCorrection,
+                    None,
+                    now,
+                ));
+            }
             cancel_competing_reviews(state, &task_id, &AssignmentId::from(""), now, payloads);
         }
     }

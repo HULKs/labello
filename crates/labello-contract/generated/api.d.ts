@@ -1443,6 +1443,8 @@ export interface components {
             conversion?: components["schemas"]["ImageConversion"] | null;
             draft?: components["schemas"]["AnnotationDraft"] | null;
             guide?: components["schemas"]["ConversionGuide"] | null;
+            /** @description Poses linked to source boxes that require an audited exclusion. */
+            guidePoseIds?: string[];
             historicalTemplates?: components["schemas"]["EditorTemplate"][];
             history: components["schemas"]["HistoryCursor"];
             kindId: string;

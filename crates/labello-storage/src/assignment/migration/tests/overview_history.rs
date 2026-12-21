@@ -258,25 +258,37 @@ async fn imported_overview_history_saves_edits_across_navigation_and_replay() {
             .is_err()
         );
     }
-    // A guide cannot lose its reserved pose through an unaudited deletion.
-    assert!(
-        repo.annotation_command(
-            None,
-            user,
-            context(&item.assignment),
-            &lease,
-            &item.revision,
-            "delete",
-            &AnnotationIntent::Confirm {
-                changes: vec![EditorChange::Remove {
-                    annotation_id: id.to_string(),
-                    expected_version: 1
-                }]
-            }
-        )
-        .await
-        .is_err()
-    );
+    // A removal that cannot be submitted must not replace a valid server
+    // draft, even when carried by Skip. The lease must remain usable.
+    let remove = || {
+        vec![EditorChange::Remove {
+            annotation_id: id.to_string(),
+            expected_version: 1,
+        }]
+    };
+    for intent in [
+        AnnotationIntent::SaveDraft {
+            draft: AnnotationDraft::Overview { changes: remove() },
+        },
+        AnnotationIntent::Skip {
+            draft: Some(AnnotationDraft::Overview { changes: remove() }),
+        },
+        AnnotationIntent::Confirm { changes: remove() },
+    ] {
+        assert!(
+            repo.annotation_command(
+                None,
+                user,
+                context(&item.assignment),
+                &lease,
+                &item.revision,
+                "delete",
+                &intent
+            )
+            .await
+            .is_err()
+        );
+    }
     assert_eq!(repo.rebuild_image_state(&f.image_id).await.unwrap(), before);
     let next = navigate(&f, &lease, &item, "forward", AnnotationIntent::Forward).await;
     assert_eq!(
@@ -326,4 +338,116 @@ async fn imported_overview_history_saves_edits_across_navigation_and_replay() {
             .pending_workflow_edits(&f.task_id, &returned.item, &AssignmentKind::Annotation)
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn immediate_overview_submission_preserves_the_new_confirmation() {
+    for (review, expected) in [
+        (ReviewWorkflow::Approval, TaskStatus::Submitted),
+        (ReviewWorkflow::None, TaskStatus::Completed),
+    ] {
+        let f = fixture(review, 1).await;
+        let repo = &f.repository;
+        let tab = Workspace("direct-submit".into());
+        let mut next = submit_first_and_display_second(&f, &tab).await;
+        let lease = WorkspaceLease {
+            workspace: &tab,
+            generation: next.generation,
+        };
+        let linked = &f.targets[0].reserved_skeleton_annotation_id;
+        let template = next
+            .editor
+            .as_ref()
+            .unwrap()
+            .template
+            .as_ref()
+            .unwrap()
+            .revision
+            .clone();
+        let geometry = |x| EditorGeometry::Pose {
+            template_revision: template.clone(),
+            slots: vec![EditorSlot::Positioned { x, y: 0.5 }],
+        };
+        // Go back and submit before the debounce timer fires each time.
+        for (op, changes) in [
+            (
+                "edit-guide",
+                vec![
+                    EditorChange::Edit {
+                        annotation_id: linked.to_string(),
+                        expected_version: 1,
+                        geometry: geometry(0.6),
+                    },
+                    EditorChange::Add {
+                        annotation_id: "extra".into(),
+                        class_id: "person".into(),
+                        geometry: geometry(0.2),
+                    },
+                ],
+            ),
+            (
+                "edit-extra",
+                vec![EditorChange::Edit {
+                    annotation_id: "extra".into(),
+                    expected_version: 1,
+                    geometry: geometry(0.3),
+                }],
+            ),
+            (
+                "remove-extra",
+                vec![EditorChange::Remove {
+                    annotation_id: "extra".into(),
+                    expected_version: 2,
+                }],
+            ),
+        ] {
+            let item = navigate(
+                &f,
+                &lease,
+                &next,
+                &format!("back-{op}"),
+                AnnotationIntent::Previous,
+            )
+            .await;
+            assert_eq!(
+                item.editor.as_ref().unwrap().guide_pose_ids,
+                [linked.to_string()]
+            );
+            let result = repo
+                .annotation_command(
+                    None,
+                    &f.annotator,
+                    context(&item.assignment),
+                    &lease,
+                    &item.revision,
+                    op,
+                    &AnnotationIntent::Confirm { changes },
+                )
+                .await
+                .unwrap();
+            let after = repo.rebuild_image_state(&f.image_id).await.unwrap();
+            assert_eq!(after.task_states[&f.task_id].status, expected, "{op}");
+            assert_eq!(
+                after.migration_confirmations[&f.task_id].state_hash,
+                after.current_migration_state_hash(&f.task_id).unwrap()
+            );
+            assert_eq!(after.current_annotation(linked).unwrap().version, 2);
+            assert_eq!(
+                after.current_annotation(&"extra".into()).unwrap().deleted,
+                op == "remove-extra"
+            );
+            next = match result {
+                CommandResult::Confirmed(_, ItemClaim::Claimed(second)) => repo
+                    .display_workspace_item(&f.annotator, context(&second.assignment), &lease)
+                    .await
+                    .unwrap(),
+                CommandResult::Advanced(_, _, next) => *next,
+                _ => panic!("expected forward"),
+            };
+        }
+        let events = repo.load_events(&f.image_id).await.unwrap();
+        for end in 1..=events.len() {
+            rebuild_state(f.image_id.clone(), &events[..end]).unwrap();
+        }
+    }
 }

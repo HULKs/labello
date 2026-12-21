@@ -54,8 +54,9 @@ it unchanged preserves the original confirmation and adds no credit.
 
 For guides set up during import and still outside a conversion job, edit poses
 directly in Overview. Labello saves the changes as a draft, including after
-**Previous**. **Submit image** applies the changes. Removing a pose tied to a
-source box still requires an audited exclusion in Objects.
+**Previous**. **Submit image** applies the changes even if autosave has yet to
+finish. **Delete pose** is available for discoveries. For a pose tied to a
+source box, use **Exclude object** in Objects and give a reason.
 
 ## Companion boxes
 

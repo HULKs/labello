@@ -283,6 +283,11 @@ impl DatasetRepository {
         };
         let exclusions = state.bounding_box_exclusions();
         let mut annotations = Vec::new();
+        let imported_overview = a.kind == AssignmentKind::Annotation
+            && *item == WorkflowItem::Overview
+            && task.manual_box_guide_migration.is_some()
+            && !state.conversions.contains_key(&a.task_id);
+        let mut guide_pose_ids = Vec::new();
         let mut companion_guides = Vec::new();
         let mut suppressed = Vec::new();
         for v in state
@@ -306,6 +311,9 @@ impl DatasetRepository {
                     retained_annotation_id: retained.to_string(),
                 });
             } else {
+                if imported_overview && v.object_group_id.is_some() {
+                    guide_pose_ids.push(annotation.annotation_id.clone());
+                }
                 if let Some(guide) = companion_guide(state, v) {
                     companion_guides.push(guide);
                 }
@@ -779,6 +787,7 @@ impl DatasetRepository {
             None
         };
         Ok(Some(AnnotationEditor {
+            guide_pose_ids,
             companion_guides,
             conversion,
             guide,

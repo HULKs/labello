@@ -189,6 +189,9 @@ pub enum AnnotationBlockReason {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AnnotationEditor {
+    /// Poses linked to source boxes that require an audited exclusion.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guide_pose_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub companion_guides: Vec<CompanionGuide>,
     #[serde(skip_serializing_if = "Option::is_none")]

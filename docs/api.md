@@ -1151,11 +1151,13 @@ with the retained annotation ID. They are read-only.
 A displayed migration Overview accepts an empty `confirm` when it reaches the
 full-image phase. For imported guides without a conversion selection, the
 editor also offers `saveDraft` at this phase, including on a valid history
-visit. Send Overview changes with `saveDraft`, `skip` or `confirm`. Conversion
-jobs retain their individual discovery and guide commands. The coordinator
-checks the current migration digests under the image lock. Clients calling
-the dedicated migration confirmation route with a
-workspace assignment supply `workspace: { workspaceToken, generation }` with the
+visit. Send Overview changes with `saveDraft`, `skip` or `confirm`. The optional
+`editor.guidePoseIds` lists poses that require an audited exclusion. Their
+keypoints are editable, but all three commands reject removing these poses.
+Conversion jobs retain their individual discovery and guide commands. The
+coordinator checks the current migration digests under the image lock. Clients
+calling the dedicated migration confirmation route with a workspace assignment
+supply `workspace: { workspaceToken, generation }` with the
 decimal-string generation returned by acquisition. Legacy assignments omit
 `workspace`.
 

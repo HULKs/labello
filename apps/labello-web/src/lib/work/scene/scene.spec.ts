@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EditorGeometry, WorkspaceItem } from '#lib/api/contract.js';
-import { decodeProgress } from '#lib/api/decode.js';
+import { decodeProgress, decodeWorkspaceItem } from '#lib/api/decode.js';
 import { BoxEditor } from '#lib/canvas/tools/box/editor.svelte.js';
 import { PoseEditor } from '#lib/canvas/tools/pose/editor.svelte.js';
 import type { BoxDraft } from '#lib/canvas/tools/box/model.js';
@@ -269,6 +269,36 @@ describe('scene adapters', () => {
 		const scene = poseScene.build(input(work, geometry));
 		expect(scene.focusId).toBe('p');
 		expect(poseScene.content(input(work, geometry), scene, scene.draft)).toEqual(geometry);
+	});
+
+	it('allows editing a guide pose in Overview but only deleting a discovery', () => {
+		const geometry: EditorGeometry = {
+			kind: 'pose',
+			templateRevision: poseTemplate.revision,
+			slots: poseTemplate.keypoints.map(() => ({ state: 'positioned', x: 0.5, y: 0.3 }))
+		};
+		const work = decodeWorkspaceItem(
+			item({
+				variant: 'overview',
+				editor: {
+					kindId: 'skeleton',
+					template: poseTemplate,
+					guidePoseIds: ['linked'],
+					annotations: [
+						{ annotationId: 'linked', classId: 'robot', geometry, version: 1 },
+						{ annotationId: 'extra', classId: 'robot', geometry, version: 1 }
+					]
+				}
+			})
+		);
+		const scene = poseScene.build(input(work, { kind: 'overview', changes: [] }));
+		const editor = new PoseEditor({ draft: scene.draft });
+		editor.select('linked');
+		expect(editor.canEdit).toBe(true);
+		expect(editor.canDeletePose).toBe(false);
+		expect(editor.deletePose()).toBe(false);
+		editor.select('extra');
+		expect(editor.deletePose()).toBe(true);
 	});
 
 	it('pin the template on an empty Overview so a first answer creates a pose (D10)', () => {

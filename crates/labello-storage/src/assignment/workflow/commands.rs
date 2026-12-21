@@ -294,6 +294,19 @@ impl Editor<'_> {
             }
             AnnotationDraft::Overview { changes } if item == &WorkflowItem::Overview => {
                 let mut edits = self.changes(state, changes)?;
+                if self.task.manual_box_guide_migration.is_some()
+                    && edits.changes.iter().any(|change| {
+                        matches!(
+                            change, Change::Remove { annotation_id, .. }
+                                if state.current_annotation(annotation_id)
+                                    .is_some_and(|a| a.object_group_id.is_some())
+                        )
+                    })
+                {
+                    return Err(invalid(
+                        "removing a reserved pose requires an audited exclusion",
+                    ));
+                }
                 edits
                     .changes
                     .retain(|change| !state.unchanged_review_change(&task_id, change));

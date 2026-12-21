@@ -236,7 +236,7 @@ function wholeImage(input: SceneInput): Scene<PoseDraft> {
 	const linked = new Set(
 		editor.review?.dispositions.flatMap(({ status }) =>
 			status.kind === 'annotated' ? [status.annotationId] : []
-		)
+		) ?? editor.guidePoseIds
 	);
 	const roles = (objects: PoseObject[]) =>
 		objects.map((object) =>
