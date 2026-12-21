@@ -35,6 +35,29 @@ pub(super) fn history_index(
         .position(|entry| entry.assignment_id == *root && entry.image_id == state.image_id)
 }
 
+pub(super) fn migration_overview_ready(
+    state: &ImageState,
+    task: &TaskId,
+    context: &WorkflowAssignmentContext,
+) -> bool {
+    context.item == WorkflowItem::Overview
+        && state.workflow_pending_objects(task).is_empty()
+        && matches!(
+            state.migration_cursor(task, None),
+            Ok(labello_domain::MigrationCursor::FullImage)
+        )
+        && (state.assignment_eligible(task)
+            || (context.source_assignment_id.is_some()
+                && state
+                    .migration_confirmations
+                    .get(task)
+                    .is_some_and(|confirmation| {
+                        state
+                            .current_migration_state_hash(task)
+                            .is_ok_and(|hash| hash == confirmation.state_hash)
+                    })))
+}
+
 /// The displayed Overview lease owns the migration cursor until its selected
 /// guide is resolved. An Objects lease always addresses its captured group.
 pub(super) fn displayed_guide_group(
@@ -323,23 +346,8 @@ impl DatasetRepository {
                     object: WorkflowObject::Annotation { .. } | WorkflowObject::Prelabel { .. }
                 }
             );
-        let overview_confirm = migration_item
-            && item == &WorkflowItem::Overview
-            && state.workflow_pending_objects(&task.task_id).is_empty()
-            && matches!(
-                state.migration_cursor(&task.task_id, None),
-                Ok(labello_domain::MigrationCursor::FullImage)
-            )
-            && (state.assignment_eligible(&task.task_id)
-                || (captured.source_assignment_id.is_some()
-                    && state
-                        .migration_confirmations
-                        .get(&task.task_id)
-                        .is_some_and(|confirmation| {
-                            state
-                                .current_migration_state_hash(&task.task_id)
-                                .is_ok_and(|hash| hash == confirmation.state_hash)
-                        })));
+        let overview_confirm =
+            migration_item && migration_overview_ready(state, &a.task_id, captured);
         let selection = state.conversions.get(&a.task_id);
         let conversion_guide = |target: &MigrationTarget| -> StorageResult<ConversionGuide> {
             let object_group_id = &target.object_group_id;
@@ -592,7 +600,10 @@ impl DatasetRepository {
             if history.forward {
                 capabilities.push(AnnotationAction::Forward);
             }
-            if !migration_item || matches!(item, WorkflowItem::Object { .. }) {
+            if !migration_item
+                || matches!(item, WorkflowItem::Object { .. })
+                || (overview_confirm && conversion.is_none())
+            {
                 capabilities.push(AnnotationAction::SaveDraft);
             }
             capabilities.push(AnnotationAction::Skip);

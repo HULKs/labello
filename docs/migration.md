@@ -52,6 +52,11 @@ A discovery lost between a save and its reply can be compared with the remembere
 input and restored as a draft. Previous can reopen a submitted Overview. Submitting
 it unchanged preserves the original confirmation and adds no credit.
 
+For guides set up during import and still outside a conversion job, edit poses
+directly in Overview. Labello saves the changes as a draft, including after
+**Previous**. **Submit image** applies the changes. Removing a pose tied to a
+source box still requires an audited exclusion in Objects.
+
 ## Companion boxes
 
 A discovery also creates a linked bounding box in the guide workflow, in the same

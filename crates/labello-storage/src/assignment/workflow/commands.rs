@@ -1011,8 +1011,14 @@ impl DatasetRepository {
         let migration_confirm = task.manual_box_guide_migration.is_some()
             && context.item == WorkflowItem::Overview
             && matches!(intent, AnnotationIntent::Confirm { changes } if changes.is_empty());
+        // Imported guides without a conversion selection use the ordinary
+        // Overview editor. Conversion jobs save individual discoveries instead.
+        let imported_overview = task.manual_box_guide_migration.is_some()
+            && !state.conversions.contains_key(target.task_id)
+            && projection::migration_overview_ready(&state, target.task_id, context);
         let migration_queue_action = matches!(intent, AnnotationIntent::Skip { draft: None })
-            || (matches!(context.item, WorkflowItem::Object { .. })
+            || (imported_overview && matches!(intent, AnnotationIntent::Confirm { .. }))
+            || ((imported_overview || matches!(context.item, WorkflowItem::Object { .. }))
                 && matches!(
                     intent,
                     AnnotationIntent::SaveDraft { .. } | AnnotationIntent::Skip { .. }

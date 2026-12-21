@@ -688,12 +688,7 @@ impl DatasetRepository {
         )?;
         if !state.migration_companions.contains_key(annotation_id) {
             let events = self.load_events(context.image_id).await?;
-            if !events.iter().any(|event| matches!(&event.payload,
-                EventPayload::AnnotationVersionCreated { annotation, previous_version: None, reason }
-                    if annotation.annotation_id == *annotation_id && annotation.task_id == *context.task_id
-                        && reason.as_deref() == Some("object discovered during full-image migration review"))) {
-                return Err(conflict("this group-less skeleton has no unambiguous migration discovery history; resolve its provenance before pairing"));
-            }
+            require_discovery_origin(&events, context.task_id, annotation_id)?;
         }
         let annotation = AnnotationVersion {
             annotation_id: current.annotation_id.clone(),
@@ -2616,6 +2611,25 @@ fn discovery_assignment(
     }
     validate_exact_one(state, task)?;
     Ok(assignment)
+}
+
+fn require_discovery_origin(
+    events: &[EventLogEntry],
+    task_id: &TaskId,
+    annotation_id: &AnnotationId,
+) -> StorageResult<()> {
+    let discovered = events.iter().any(|event| {
+        matches!(&event.payload,
+            EventPayload::AnnotationVersionCreated { annotation, previous_version: None, reason }
+                if annotation.annotation_id == *annotation_id && annotation.task_id == *task_id
+                    && reason.as_deref() == Some("object discovered during full-image migration review"))
+    });
+    if !discovered {
+        return Err(conflict(
+            "this group-less skeleton has no unambiguous migration discovery history; resolve its provenance before pairing",
+        ));
+    }
+    Ok(())
 }
 
 fn current_discovered_skeleton(

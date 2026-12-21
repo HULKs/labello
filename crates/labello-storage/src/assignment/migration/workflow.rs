@@ -47,11 +47,12 @@ pub(super) fn validate_migration_item(
 }
 
 impl DatasetRepository {
-    pub(in crate::assignment) async fn append_workflow_companions(
+    pub(in crate::assignment) async fn append_migration_changes(
         &self,
         task: &TaskDefinition,
         state: &mut ImageState,
         actor: &Actor,
+        item: &WorkflowItem,
         payloads: &mut Vec<EventPayload>,
         now: Timestamp,
     ) -> StorageResult<()> {
@@ -74,17 +75,18 @@ impl DatasetRepository {
             })
             .collect::<std::collections::BTreeSet<_>>();
         validate_exact_one(state, task)?;
+        let mut history = None;
         for id in changed {
             let annotation = state
                 .current_annotation(&id)
                 .ok_or_else(|| conflict("object is missing"))?
                 .clone();
-            if annotation.object_group_id.is_some() {
-                return Err(conflict(
-                    "reserved migration targets require migration commands",
-                ));
-            }
             if annotation.deleted {
+                if annotation.object_group_id.is_some() {
+                    return Err(conflict(
+                        "removing a reserved pose requires an audited exclusion",
+                    ));
+                }
                 delete_discovered_companion(
                     state,
                     task,
@@ -94,11 +96,51 @@ impl DatasetRepository {
                     now,
                     payloads,
                 )?;
+                continue;
+            }
+            let AnnotationGeometry::Skeleton(skeleton) = &annotation.geometry else {
+                return Err(conflict("migration objects must be skeletons"));
+            };
+            validate_manual_migration_skeleton(skeleton)?;
+            if let Some(group) = annotation.object_group_id {
+                if item != &WorkflowItem::Overview || state.conversions.contains_key(&task.task_id)
+                {
+                    return Err(conflict(
+                        "reserved migration targets require migration commands",
+                    ));
+                }
+                let disposition = next_disposition(
+                    state,
+                    &task.task_id,
+                    &group,
+                    MigrationDispositionStatus::Annotated {
+                        skeleton_annotation_id: id,
+                        skeleton_version: annotation.version,
+                    },
+                )?;
+                push_simulated(
+                    state,
+                    payloads,
+                    &actor.user_id,
+                    DatasetRole::Annotator,
+                    now,
+                    EventPayload::MigrationDispositionChanged {
+                        task_id: task.task_id.clone(),
+                        object_group_id: group,
+                        disposition,
+                    },
+                )?;
             } else {
-                let AnnotationGeometry::Skeleton(skeleton) = &annotation.geometry else {
-                    return Err(conflict("migration objects must be skeletons"));
-                };
-                validate_manual_migration_skeleton(skeleton)?;
+                if item == &WorkflowItem::Overview
+                    && annotation.version > 1
+                    && !state.migration_companions.contains_key(&id)
+                {
+                    let events = match &history {
+                        Some(events) => events,
+                        None => history.insert(self.load_events(&state.image_id).await?),
+                    };
+                    require_discovery_origin(events, &task.task_id, &id)?;
+                }
                 update_discovered_companion(
                     state,
                     task,
