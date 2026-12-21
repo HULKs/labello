@@ -295,6 +295,12 @@ unchanged.
 An unchanged migration annotation Overview revisit appends only its
 `ItemConfirmed` receipt. It retains the original `MigrationFullImageConfirmed`
 and task submission events, so review identity and completion credit do not reset.
+For imported guides without a conversion selection, an Overview draft uses
+`EditsSaved`. Submitting changes updates each edited guide’s disposition to
+the new pose version and records the full-image confirmation against the
+resulting state in the same transaction. This confirmation remains valid even
+when submission precedes autosave. Other affected migrations still reopen.
+Drafts alone create no pose versions.
 
 `DraftSaved` records unfinished object geometry with a compare-and-swap sequence.
 `EditsSaved` records incomplete Overview additions or review corrections as typed

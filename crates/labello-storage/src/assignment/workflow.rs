@@ -855,8 +855,15 @@ impl DatasetRepository {
         }
         let changed = !payloads.is_empty();
         if changed && task.manual_box_guide_migration.is_some() {
-            self.append_workflow_companions(task, &mut next, actor, &mut payloads, now)
-                .await?;
+            self.append_migration_changes(
+                task,
+                &mut next,
+                actor,
+                &context.item,
+                &mut payloads,
+                now,
+            )
+            .await?;
         }
         if context.item != WorkflowItem::Overview
             && next
@@ -892,6 +899,25 @@ impl DatasetRepository {
                         return Err(StorageError::AssignmentConflict(
                             "object work must finish before Overview".into(),
                         ));
+                    }
+                    if changed && task.manual_box_guide_migration.is_some() {
+                        let target_set_hash = next.migration_target_sets[&task.task_id]
+                            .target_set_hash
+                            .clone();
+                        let state_hash = next.current_migration_state_hash(&task.task_id)?;
+                        payloads.push(EventPayload::MigrationFullImageConfirmed {
+                            confirmation: labello_domain::MigrationConfirmation {
+                                task_id: task.task_id.clone(),
+                                confirmation_hash: labello_domain::migration_confirmation_hash(
+                                    &target_set_hash,
+                                    &state_hash,
+                                )?,
+                                target_set_hash,
+                                state_hash,
+                                actor_user_id: actor.user_id.clone(),
+                                timestamp: now,
+                            },
+                        });
                     }
                     None
                 }

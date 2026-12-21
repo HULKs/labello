@@ -111,6 +111,11 @@ impl DatasetRepository {
         // 3. Validate the entire planned batch against a cloned next state.
         let mut events = Vec::with_capacity(payloads.len());
         for mut payload in payloads {
+            if item_confirmation
+                && let EventPayload::MigrationFullImageConfirmed { confirmation } = &mut payload
+            {
+                confirmation.timestamp = timestamp;
+            }
             if item_confirmation && let EventPayload::ReviewRecorded { review } = &mut payload {
                 review.timestamp = timestamp;
             }

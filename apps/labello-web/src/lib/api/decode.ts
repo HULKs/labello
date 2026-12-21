@@ -442,6 +442,10 @@ function annotationEditor(value: unknown): AnnotationEditor | null {
 		kindId: text(editor.kindId, 'annotation editor'),
 		kindRevision: finite(editor.kindRevision, 'annotation editor'),
 		annotations: list(editor.annotations, 'annotation editor', editorAnnotation),
+		guidePoseIds:
+			editor.guidePoseIds === undefined
+				? []
+				: list(editor.guidePoseIds, 'guide poses', (id) => text(id, 'guide pose ID')),
 		companionGuides:
 			editor.companionGuides === undefined
 				? []

@@ -12023,6 +12023,13 @@
               }
             ]
           },
+          "guidePoseIds": {
+            "description": "Poses linked to source boxes that require an audited exclusion.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "historicalTemplates": {
             "type": "array",
             "items": {

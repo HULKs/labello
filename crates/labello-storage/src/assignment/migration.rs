@@ -688,12 +688,7 @@ impl DatasetRepository {
         )?;
         if !state.migration_companions.contains_key(annotation_id) {
             let events = self.load_events(context.image_id).await?;
-            if !events.iter().any(|event| matches!(&event.payload,
-                EventPayload::AnnotationVersionCreated { annotation, previous_version: None, reason }
-                    if annotation.annotation_id == *annotation_id && annotation.task_id == *context.task_id
-                        && reason.as_deref() == Some("object discovered during full-image migration review"))) {
-                return Err(conflict("this group-less skeleton has no unambiguous migration discovery history; resolve its provenance before pairing"));
-            }
+            require_discovery_origin(&events, context.task_id, annotation_id)?;
         }
         let annotation = AnnotationVersion {
             annotation_id: current.annotation_id.clone(),
@@ -2209,12 +2204,23 @@ pub(crate) fn append_guide_invalidation_payloads(
                 TaskStatus::Submitted | TaskStatus::Completed
             )
         }) {
-            payloads.push(task_state_payload(
-                &task_id,
-                TaskStatus::NeedsCorrection,
-                None,
-                now,
-            ));
+            // A history submission can edit and reconfirm a terminal task
+            // before the first autosave. Replay validates the confirmation
+            // against the edited state. Only other affected tasks need work.
+            let reconfirmed = payloads.iter().any(|payload| {
+                matches!(
+                    payload, EventPayload::MigrationFullImageConfirmed { confirmation }
+                        if confirmation.task_id == task_id
+                )
+            });
+            if !reconfirmed {
+                payloads.push(task_state_payload(
+                    &task_id,
+                    TaskStatus::NeedsCorrection,
+                    None,
+                    now,
+                ));
+            }
             cancel_competing_reviews(state, &task_id, &AssignmentId::from(""), now, payloads);
         }
     }
@@ -2616,6 +2622,25 @@ fn discovery_assignment(
     }
     validate_exact_one(state, task)?;
     Ok(assignment)
+}
+
+fn require_discovery_origin(
+    events: &[EventLogEntry],
+    task_id: &TaskId,
+    annotation_id: &AnnotationId,
+) -> StorageResult<()> {
+    let discovered = events.iter().any(|event| {
+        matches!(&event.payload,
+            EventPayload::AnnotationVersionCreated { annotation, previous_version: None, reason }
+                if annotation.annotation_id == *annotation_id && annotation.task_id == *task_id
+                    && reason.as_deref() == Some("object discovered during full-image migration review"))
+    });
+    if !discovered {
+        return Err(conflict(
+            "this group-less skeleton has no unambiguous migration discovery history; resolve its provenance before pairing",
+        ));
+    }
+    Ok(())
 }
 
 fn current_discovered_skeleton(
